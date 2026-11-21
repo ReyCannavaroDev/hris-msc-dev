@@ -374,12 +374,13 @@ class presensi_absensi extends \App\Models\BasicModels\presensi_absensi
 
         DB::beginTransaction();
         try {
-            $can_outscope = m_kary::whereHas('default_users', function($q){
+            $kary = m_kary::whereHas('default_users', function($q){
                 $q->where('id', auth()->user()->id);
-            })->first()?->can_outscope ?? false;
+            })->first();
+            $can_outscope = $kary?->can_outscope ?? false;
             // dd($can_outscope);
 
-            $distance = $this->distance($req->lat, $req->long);
+            $distance = $this->distance($req->lat, $req->long, $kary);
             // dd($distance);
 
             if ($distance) {
@@ -498,11 +499,12 @@ class presensi_absensi extends \App\Models\BasicModels\presensi_absensi
 
         DB::beginTransaction();
         try {
-            $can_outscope = m_kary::whereHas('default_users', function($q){
+            $kary = m_kary::whereHas('default_users', function($q){
                 $q->where('id', auth()->user()->id);
-            })->first()?->can_outscope ?? false;
+            })->first();
+            $can_outscope = $kary?->can_outscope ?? false;
 
-            $distance = $this->distance($req->lat, $req->long);
+            $distance = $this->distance($req->lat, $req->long, $kary);
             if ($distance) {
                 $data["on_scope"] = true;
                 $data["region"] = $distance->nama;
@@ -616,20 +618,101 @@ class presensi_absensi extends \App\Models\BasicModels\presensi_absensi
         return $this->helper->customResponse("Checkout berhasil", 200, $data);
     }
 
-    private function distance($lat, $long)
+    private function distance($lat, $long, $kary = null)
     {
-        $distance = DB::select("select distance_location(?,?)", [$lat, $long]);
-        if (count($distance)) {
-            $location = json_decode($distance[0]->distance_location);
-            return @$location[0] ?? false;
-        } else {
-            return false;
+        // Konfigurasi radius per lokasi (dalam meter) - 100% dikendalikan via PHP tanpa perlu akses database
+        $radiusPerLokasi = [
+            1  => 35, // G24 (Pusat): 35 meter (memblokir Blok I dan Portal Kebun Bibit sesuai request Bu Al)
+            21 => 35, // SERVICE: 35 meter (mencegah tumpang tindih dengan G24 yang berjarak 70.85m)
+        ];
+        $defaultRadius = 50; // Radius standar untuk kantor/cabang lainnya
+
+        // Tentukan target kantor penempatan karyawan
+        $targetLokasiId = $kary?->presensi_lokasi_default_id;
+
+        // Auto-detect jika belum diset di master karyawan: Karyawan Unit PUSAT otomatis dikunci ke G24 (ID: 1)
+        if (!$targetLokasiId && $kary) {
+            $dirNama = strtolower($kary->m_dir?->nama ?? '');
+            if (str_contains($dirNama, 'pusat')) {
+                $targetLokasiId = 1;
+            }
         }
+
+        // 1. Jika karyawan memiliki kantor penempatan khusus, validasi HANYA ke kantor tersebut
+        if ($targetLokasiId) {
+            $defaultLokasi = DB::table('presensi_lokasi')
+                ->where('id', $targetLokasiId)
+                ->where('is_active', true)
+                ->first();
+
+            if ($defaultLokasi && $defaultLokasi->lat && $defaultLokasi->long) {
+                $dist = $this->calculate_haversine_distance($lat, $long, $defaultLokasi->lat, $defaultLokasi->long);
+                $radius = $radiusPerLokasi[$defaultLokasi->id] ?? $defaultRadius;
+                if ($dist <= $radius) {
+                    return (object) [
+                        'id' => $defaultLokasi->id,
+                        'nama' => $defaultLokasi->nama,
+                        'lat' => $defaultLokasi->lat,
+                        'long' => $defaultLokasi->long,
+                    ];
+                }
+                return false;
+            }
+        }
+
+        // 2. Fallback untuk karyawan roaming / mobile / multi-lokasi:
+        // Hitung jarak ke seluruh lokasi aktif langsung di PHP (bypass PostgreSQL stored procedure)
+        $allLokasi = DB::table('presensi_lokasi')
+            ->where('is_active', true)
+            ->whereNotNull('lat')
+            ->whereNotNull('long')
+            ->get();
+
+        $closest = null;
+        $minDist = INF;
+
+        foreach ($allLokasi as $lok) {
+            $dist = $this->calculate_haversine_distance($lat, $long, $lok->lat, $lok->long);
+            $radius = $radiusPerLokasi[$lok->id] ?? $defaultRadius;
+
+            if ($dist <= $radius && $dist < $minDist) {
+                $minDist = $dist;
+                $closest = (object) [
+                    'id' => $lok->id,
+                    'nama' => $lok->nama,
+                    'lat' => $lok->lat,
+                    'long' => $lok->long,
+                ];
+            }
+        }
+
+        return $closest ?? false;
+    }
+
+    private function calculate_haversine_distance($lat1, $lon1, $lat2, $lon2)
+    {
+        $earthRadius = 6371000; // Radius bumi dalam meter
+        $latFrom = deg2rad((float)$lat1);
+        $lonFrom = deg2rad((float)$lon1);
+        $latTo = deg2rad((float)$lat2);
+        $lonTo = deg2rad((float)$lon2);
+
+        $latDelta = $latTo - $latFrom;
+        $lonDelta = $lonTo - $lonFrom;
+
+        $angle = 2 * asin(sqrt(pow(sin($latDelta / 2), 2) +
+            cos($latFrom) * cos($latTo) * pow(sin($lonDelta / 2), 2)));
+        return $angle * $earthRadius;
     }
 
     public function custom_distance_check($req)
     {
-        $distance = $this->distance($req->lat, $req->long);
+        $user = auth()->user();
+        $kary = $user ? m_kary::whereHas('default_users', function($q) use ($user) {
+            $q->where('id', $user->id);
+        })->first() : null;
+
+        $distance = $this->distance($req->lat, $req->long, $kary);
         if ($distance) {
             $data["on_scope"] = true;
             $data["region"] = $distance->nama;
