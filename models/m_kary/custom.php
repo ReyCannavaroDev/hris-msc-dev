@@ -1738,8 +1738,11 @@ class m_kary extends \App\Models\BasicModels\m_kary
                     $tglAkhir = data_get($durasi, 'tgl_akhir');
                     $tglMasuk = $kary->tgl_masuk ?: optional($kary->m_kary_det_kontrak?->sortBy('tgl_awal')->first())->tgl_awal;
 
+                    $nik = trim((string) ($kary->nik ?: ($kary->m_kary_det_kartu->first()?->ktp_no ?? '')));
+
                     return [
                         'ID' => $kary->kode ?? '',
+                        'NIK' => $nik,
                         'NAMA' => $kary->nama_lengkap ?? '',
                         'GAJI' => number_format($gaji, 2, ',', '.'),
                         'JABATAN' => $kary->m_divisi?->nama ?? '',
@@ -1764,17 +1767,39 @@ class m_kary extends \App\Models\BasicModels\m_kary
 
 
             // Buat export dinamis langsung tanpa class
-            $export = new class($data) implements FromCollection, WithHeadings {
+            $export = new class($data) implements FromCollection, WithHeadings, \Maatwebsite\Excel\Concerns\WithStyles {
                 protected $data;
                 public function __construct($data) { $this->data = $data; }
                 public function collection() { return $this->data; }
                 public function headings(): array
                 {
                     return [
-                        'ID', 'NAMA', 'GAJI', 'JABATAN', 'UNIT', 'TGL_MASUK',
+                        'ID', 'NIK', 'NAMA', 'GAJI', 'JABATAN', 'UNIT', 'TGL_MASUK',
                         'STATUS_KARYAWAN', 'STATUS_KERJA', 'BULAN', 'TAHUN', 'TGL_AKHIR','NO_REK', 'NO_IJAZAH',
                         'TGL_LAHIR', 'ALAMAT', 'KOTA', 'TELP'
                     ];
+                }
+                public function styles(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet)
+                {
+                    $highestColumn = $sheet->getHighestColumn();
+                    $sheet->getStyle('A1:' . $highestColumn . '1')->getFont()->setBold(true);
+
+                    $rowCount = $this->data->count();
+                    if ($rowCount > 0) {
+                        foreach ($this->data->values() as $index => $row) {
+                            $rowIndex = $index + 2;
+                            $sheet->setCellValueExplicit(
+                                'B' . $rowIndex,
+                                (string) ($row['NIK'] ?? ''),
+                                \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING
+                            );
+                        }
+                        $sheet->getStyle('B2:B' . ($rowCount + 1))
+                            ->getNumberFormat()
+                            ->setFormatCode(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT);
+                    }
+
+                    return [];
                 }
             };
 
