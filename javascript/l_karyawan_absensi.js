@@ -43,6 +43,10 @@ const values = reactive({
   tipe_report: 'Laporan Absensi Karyawan Detail',
   date_start: null,
   date_end: null,
+  m_dir_id: null,
+  m_divisi_id: null,
+  m_kary_id: null,
+  is_active: null,
 });
 
 

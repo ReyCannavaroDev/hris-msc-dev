@@ -81,7 +81,12 @@
         <div>
           <label class="font-semibold">Unit</label>
           <FieldSelect :bind="{ readonly: !actionText }" class="w-full py-2 !mt-0" :value="values.m_dir_id"
-            :errorText="formErrors.m_dir_id ? 'failed' : ''" @input="v => values.m_dir_id = v"
+            :errorText="formErrors.m_dir_id ? 'failed' : ''" @input="v => {
+              if (values.m_dir_id !== v) {
+                values.m_dir_id = v
+                values.m_kary_id = null
+              }
+            }"
             :hints="formErrors.m_dir_id" :check="false" label="" placeholder="Pilih Unit" valueField="id"
             displayField="nama" :api="{
                       url: `${store.server.url_backend}/operation/m_dir`,
@@ -100,7 +105,12 @@
         <div>
           <label class="font-semibold">Jabatan</label>
           <FieldSelect :bind="{ readonly: !actionText }" class="w-full py-2 !mt-0" :value="values.m_divisi_id"
-            :errorText="formErrors.m_divisi_id ? 'failed' : ''" @input="v => values.m_divisi_id = v"
+            :errorText="formErrors.m_divisi_id ? 'failed' : ''" @input="v => {
+              if (values.m_divisi_id !== v) {
+                values.m_divisi_id = v
+                values.m_kary_id = null
+              }
+            }"
             :hints="formErrors.m_divisi_id" :check="false" label="" placeholder="Pilih Jabatan" valueField="id"
             displayField="nama" :api="{
                       url: `${store.server.url_backend}/operation/m_divisi`,
@@ -125,7 +135,11 @@
                 url: `${store.server.url_backend}/operation/m_kary`,
                 headers: { 'Content-Type': 'Application/json', Authorization: `${store.user.token_type} ${store.user.token}`},
                 params: {
-                //where: `this.m_divisi_id = ${values.m_divisi_id} AND this.m_dept_id = ${values.m_dept_id}`,
+                  where: [
+                    values.m_dir_id ? `this.m_dir_id = ${values.m_dir_id}` : null,
+                    values.m_divisi_id ? `this.m_divisi_id = ${values.m_divisi_id}` : null,
+                    values.is_active !== undefined && values.is_active !== null && values.is_active !== '' ? `this.is_active = '${values.is_active}'` : null,
+                  ].filter(Boolean).join(' AND '),
                   simplest:true,
                   transform:false,
                   join:false
@@ -139,7 +153,12 @@
             class="w-full py-2 !mt-0" 
             :value="values.is_active"
             :errorText="formErrors.is_active ? 'failed' : ''" 
-            @input="v => values.is_active = v"
+            @input="v => {
+              if (values.is_active !== v) {
+                values.is_active = v
+                values.m_kary_id = null
+              }
+            }"
             :hints="formErrors.is_active" 
             :check="false" 
             label="" 
