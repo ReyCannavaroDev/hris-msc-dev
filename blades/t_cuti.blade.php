@@ -205,8 +205,29 @@
             @input="v=>values.time_to=v" :hints="formErrors.time_to" :check="false" />
         </div>
 
+        <div v-if="is_approval && presensiTerlambat" class="col-span-full my-2">
+          <p class="font-semibold">Presensi Masuk</p>
+          <dl class="flex flex-wrap gap-x-6 gap-y-2 pt-1">
+            <div>
+              <dt>Jam Masuk Tercatat</dt>
+              <dd>{{ presensiTerlambat.checkin_time ?? 'Belum tercatat' }}</dd>
+            </div>
+            <div>
+              <dt>Jadwal Masuk</dt>
+              <dd>{{ presensiTerlambat.waktu_mulai ?? 'Tidak tersedia' }}</dd>
+            </div>
+            <div>
+              <dt>Selisih Keterlambatan</dt>
+              <dd>{{ presensiTerlambat.terlambat_menit === null ? 'Tidak tersedia' : presensiTerlambat.terlambat_menit + ' menit' }}</dd>
+            </div>
+          </dl>
+        </div>
+        <p v-if="is_approval && cekBuktiCctv" class="col-span-full my-2">
+          Cocokkan tanggal dan jam datang pada bukti CCTV dengan tanggal izin dan jadwal masuk sebelum memilih hasil approval.
+        </p>
+
         <div>
-          <label class="col-span-12">Surat Dokter<label class="text-red-500 space-x-0 pl-0"></label></label>
+          <label class="col-span-12">{{ cekBuktiCctv ? 'Bukti CCTV' : 'Surat Dokter' }}<label class="text-red-500 space-x-0 pl-0"></label></label>
           <FieldUpload class="w-full py-2 !mt-0" :bind="{ readonly: !actionText,disabled: !actionText }"
             :value="values.attachment" @input="(v)=>values.attachment=v" :maxSize="10"
             :reducerDisplay="val=>!val?null:val.split(':::')[val.split(':::').length-1]" :api="{
@@ -215,7 +236,7 @@
               params: { field: 'attachment' },
               onsuccess: response=>response,
               onerror:(error)=>{},
-             }" :hints="formErrors.attachment" placeholder="Masukan Surat Dokter" fa-icon="upload"
+             }" :hints="formErrors.attachment" :placeholder="cekBuktiCctv ? 'Bukti CCTV' : 'Masukan Surat Dokter'" fa-icon="upload"
             accept="application/pdf" label="" :check="false" />
 
         </div>

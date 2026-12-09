@@ -10,6 +10,13 @@ use Maatwebsite\Excel\Excel as ExcelType;
 
 class t_cuti extends \App\Models\BasicModels\t_cuti
 {
+    private const ALASAN_TERLAMBAT = [
+        'TERLAMBAT PERPANJANG SIM/PAJAK KENDARAAN/STNK',
+        'TERLAMBAT MASUK KARENA KEPERLUAN',
+    ];
+    private const KODE_ALASAN_TERLAMBAT = 'DISPENSASI-TERLAMBAT';
+    private const AWAL_ALASAN_KOREKSI_PRESENSI = 'ABSEN DATANG/PULANG TIDAK TERDETEKSI';
+
     private $helper;
     public function __construct()
     {
@@ -177,6 +184,154 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
     }
 
 
+    private function jenisPengajuanPresensi($alasanId): ?string
+    {
+        $alasan = $alasanId ? m_general::find($alasanId) : null;
+        if (!$alasan || strtoupper(trim($alasan->group ?? '')) !== 'ALASAN CUTI') {
+            return null;
+        }
+
+        $nilai = strtoupper(trim($alasan->value ?? ''));
+        if (str_starts_with($nilai, self::AWAL_ALASAN_KOREKSI_PRESENSI)) {
+            return 'koreksi';
+        }
+
+        if (strtoupper(trim($alasan->code ?? '')) === self::KODE_ALASAN_TERLAMBAT
+            || in_array($nilai, self::ALASAN_TERLAMBAT, true)) {
+            return 'terlambat';
+        }
+
+        return null;
+    }
+
+    private function checkinKantor($karyawanId, $tanggal)
+    {
+        if (!$karyawanId) {
+            return null;
+        }
+
+        return presensi_absensi::where('tanggal', $tanggal)
+            ->whereHas('default_user', function ($q) use ($karyawanId) {
+                $q->where('m_kary_id', $karyawanId);
+            })
+            ->where('checkin_on_scope', true)
+            ->whereNotNull('checkin_time')
+            ->orderBy('id', 'desc')
+            ->first();
+    }
+
+    private function validasiPengajuanPresensi(array $data): ?string
+    {
+        $jenis = $this->jenisPengajuanPresensi($data['alasan_id'] ?? null);
+        if ($jenis === 'koreksi') {
+            return empty($data['attachment']) ? 'Lampirkan bukti CCTV untuk pengajuan koreksi presensi.' : null;
+        }
+        if ($jenis !== 'terlambat') {
+            return null;
+        }
+
+        if (empty($data['date_from']) || empty($data['date_to'])) {
+            return 'Pilih satu tanggal presensi untuk pengajuan dispensasi terlambat.';
+        }
+
+        try {
+            $tanggal = Carbon::parse($data['date_from'])->toDateString();
+            $tanggalAkhir = Carbon::parse($data['date_to'])->toDateString();
+        } catch (\Exception $e) {
+            return 'Tanggal pengajuan dispensasi terlambat tidak valid.';
+        }
+
+        if ($tanggal !== $tanggalAkhir) {
+            return 'Pilih satu tanggal presensi untuk pengajuan dispensasi terlambat.';
+        }
+
+        if (!$this->checkinKantor($data['m_kary_id'] ?? null, $tanggal)) {
+            return 'Absen masuk di kantor belum tercatat pada tanggal yang diajukan. Silakan absen masuk dulu sebelum mengirim pengajuan dispensasi.';
+        }
+
+        return null;
+    }
+
+    public function scopeKoreksiPresensi($query)
+    {
+        return $query->whereHas('alasan', function ($q) {
+            $q->whereRaw('UPPER(TRIM(value)) LIKE ?', [self::AWAL_ALASAN_KOREKSI_PRESENSI . '%']);
+        });
+    }
+
+    private function filterLaporanDispensasi($query)
+    {
+        return $query->where(function ($q) {
+            $q->whereHas('alasan', function ($alasan) {
+                $alasan->whereRaw('LOWER(value) LIKE ?', ['%dispensasi%']);
+            })->orWhere(function ($koreksi) {
+                $this->scopeKoreksiPresensi($koreksi);
+            });
+        });
+    }
+
+    private function infoPresensiTerlambat($trx): ?array
+    {
+        $tanggal = Carbon::parse($trx->date_from);
+        $tanggalPresensi = $tanggal->toDateString();
+        $presensi = $this->checkinKantor($trx->m_kary_id, $tanggalPresensi);
+        $jamMasuk = $presensi?->checkin_time;
+        $jadwalMasuk = null;
+        $terlambatMenit = null;
+
+        if ($jamMasuk) {
+            $jadwalMasuk = $this->jadwalMasukDispensasi($trx->m_kary_id, $tanggal, $presensi);
+            if ($jadwalMasuk) {
+                $jadwal = Carbon::parse($tanggalPresensi . ' ' . $jadwalMasuk);
+                $checkin = Carbon::parse($tanggalPresensi . ' ' . $jamMasuk);
+                $terlambatMenit = max(0, (int) $jadwal->diffInMinutes($checkin, false));
+            }
+        }
+
+        return [
+            'checkin_time' => $jamMasuk ? substr($jamMasuk, 0, 5) : null,
+            'waktu_mulai' => $jadwalMasuk ? substr($jadwalMasuk, 0, 5) : null,
+            'terlambat_menit' => $terlambatMenit,
+        ];
+    }
+
+    private function jadwalMasukDispensasi($karyawanId, Carbon $tanggal, $presensi): ?string
+    {
+        $jadwalHari = $presensi->t_jadwal_kerja_det_hari ?? $presensi->t_jadwal_kerja_det?->t_jadwal_kerja_det_hari;
+        $tanggalPresensi = $tanggal->toDateString();
+        if (!$jadwalHari) {
+            $detail = t_jadwal_kerja_det::where('m_kary_id', $karyawanId)
+                ->whereHas('t_jadwal_kerja_det_hari', function ($q) use ($tanggalPresensi) {
+                    $q->where('tanggal', $tanggalPresensi);
+                })
+                ->with('t_jadwal_kerja_det_hari')
+                ->orderBy('id', 'desc')
+                ->first();
+            $jadwalHari = $detail?->t_jadwal_kerja_det_hari;
+        }
+
+        if (!$jadwalHari) {
+            $karyawan = m_kary::find($karyawanId);
+            $jadwalId = $presensi->t_jadwal_kerja_id ?? $karyawan?->t_jadwal_kerja_id;
+            if (!$jadwalId) {
+                return $tanggal->dayOfWeek === 0 ? null : $karyawan?->m_jam_kerja?->waktu_mulai;
+            }
+
+            $nomorHari = $tanggal->dayOfWeek ?: 7;
+            $jadwalHari = t_jadwal_kerja_det_hari::where('t_jadwal_kerja_id', $jadwalId)
+                ->where(function ($q) use ($tanggalPresensi, $nomorHari) {
+                    $q->where('tanggal', $tanggalPresensi)->orWhere(function ($mingguan) use ($nomorHari) {
+                        $mingguan->whereNull('tanggal')->where('day_num', $nomorHari);
+                    });
+                })
+                ->orderByRaw('CASE WHEN tanggal IS NULL THEN 1 ELSE 0 END')
+                ->orderBy('id', 'desc')
+                ->first();
+        }
+
+        return $jadwalHari && strtoupper($jadwalHari->tipe_hari) === 'KERJA' ? $jadwalHari->waktu_mulai : null;
+    }
+
     public function createBefore($model, $arrayData, $metaData, $id = null)
     {   
         if(!isset($arrayData['m_kary_id'])){
@@ -184,6 +339,11 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
                 "Akun ini tidak Tersambung dengan data karyawan manapun !",
                 422
             );
+        }
+
+        $pesan = $this->validasiPengajuanPresensi($arrayData);
+        if ($pesan) {
+            return ['errors' => $pesan];
         }
 
         $interval = null;
@@ -242,6 +402,15 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
 
     public function updateBefore( $model, $arrayData, $metaData, $id=null )
     {
+        $isMobile = app()->request->header("Source") == "mobile";
+        $data = $id ? $this->find($id) : null;
+        if ($isMobile || !$data || in_array($data->status, ['DRAFT', 'POSTED', 'REVISED', 'IN APPROVAL'], true)) {
+            $pengajuan = $data ? array_replace($data->getAttributes(), $arrayData) : $arrayData;
+            $pesan = $this->validasiPengajuanPresensi($pengajuan);
+            if ($pesan) {
+                return ['errors' => $pesan];
+            }
+        }
 
         $interval = null;
         $interval_min = null;
@@ -254,11 +423,8 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
             $interval_min = @$this->hitungMenit($arrayData['time_from'], $arrayData['time_to']) ?? 1;
         }
 
-        if (app()->request->header("Source") == "mobile") {
-            $data = t_cuti::where('id', $id)->first();
-            if($data["status"] === 'REVISED'){
-                $status = 'IN APPROVAL';
-            }
+        if ($isMobile && $data?->status === 'REVISED') {
+            $status = 'IN APPROVAL';
         }
         $newArrayData  = array_merge( $arrayData,[
             'status' => @$status ?? @$arrayData['status'],
@@ -306,7 +472,17 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
 
     public function custom_send_approval()
     {
-        $app = $this->createAppTicket(req("id"));
+        $trx = $this->find(req("id"));
+        if (!$trx) {
+            return $this->helper->customResponse('Pengajuan tidak ditemukan.', 404);
+        }
+
+        $pesan = $this->validasiPengajuanPresensi($trx->getAttributes());
+        if ($pesan) {
+            return $this->helper->customResponse($pesan, 422);
+        }
+
+        $app = $this->createAppTicket($trx->id);
         if (!$app) {
             return $this->helper->customResponse(
                 "Terjadi kesalahan, coba kembali nanti",
@@ -315,12 +491,9 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
         }
 
         if (app()->request->header("Source") != "mobile") {
-            $spd = t_cuti::find(req("id"));
-            if ($spd) {
-                $spd->update([
-                    "status" => "IN APPROVAL",
-                ]);
-            }
+            $trx->update([
+                "status" => "IN APPROVAL",
+            ]);
         }
 
         return $this->helper->customResponse(
@@ -453,6 +626,13 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
     {
         $id = $req->id ?? 66;
         $data = $this->helper->approvalDetail($id);
+        if ($data->approval->trx_table === $this->getTable() && $data->trx) {
+            $jenis = $this->jenisPengajuanPresensi($data->trx->alasan_id);
+            $data->cek_bukti_cctv = $jenis === 'koreksi';
+            if ($jenis === 'terlambat' && $data->trx->date_from) {
+                $data->presensi_terlambat = $this->infoPresensiTerlambat($data->trx);
+            }
+        }
         return $this->helper->customResponse("OK", 200, $data);
     }
 
@@ -556,10 +736,8 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
                       $sub->where('date_from', '<=', $start)
                           ->where('date_to', '>=', $end);
                   });
-            })
-            ->whereHas('alasan', function ($q) {
-                $q->whereRaw('LOWER(value) LIKE ?', ['%dispensasi%']);
             });
+            $this->filterLaporanDispensasi($query);
 
             if ($req->m_dir_id) {
                 $query->where('m_dir_id', $req->m_dir_id);
@@ -685,10 +863,8 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
                       $sub->where('date_from', '<=', $start)
                           ->where('date_to', '>=', $end);
                   });
-            })
-            ->whereHas('alasan', function ($q) {
-                $q->whereRaw('LOWER(value) LIKE ?', ['%dispensasi%']);
             });
+            $this->filterLaporanDispensasi($query);
 
             if ($req->m_dir_id) {
                 $query->where('m_dir_id', $req->m_dir_id);

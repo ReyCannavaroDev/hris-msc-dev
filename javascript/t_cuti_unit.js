@@ -16,6 +16,8 @@ const modulPath = route.params.modul
 const currentMenu = store.currentMenu
 const apiTable = ref(null)
 const formErrors = ref({})
+const presensiTerlambat = ref(null)
+const cekBuktiCctv = ref(false)
 const tsId = `ts=` + (Date.parse(new Date()))
 const is_approval = route.query.is_approval ? true : false
 const is_to_upload = route.query.is_to_upload ? true : false
@@ -148,6 +150,8 @@ onBeforeMount(async () => {
         })
         if (!apiTrx.ok || !apiApp.ok) throw new Error("Failed when trying to read data")
         const resultTrxJson = await apiTrx.json()
+        presensiTerlambat.value = resultJson.data.presensi_terlambat ?? null
+        cekBuktiCctv.value = resultJson.data.cek_bukti_cctv ?? false
         values.interval = resultJson?.data.approval
         values.approval = resultJson?.data.approval
         values.trx = resultJson?.data.trx
@@ -693,7 +697,7 @@ const landing = reactive({
                 if ([400, 422, 500].includes(res.status)) {
                   const responseJson = await res.json()
                   formErrors.value = responseJson.errors || {}
-                  throw (responseJson.message + " " + responseJson.data.errorText || "Failed when trying to post data")
+                  throw responseJson.data?.errorText || responseJson.message || 'Gagal mengirim pengajuan'
                 } else {
                   throw ("Failed when trying to post data")
                 }

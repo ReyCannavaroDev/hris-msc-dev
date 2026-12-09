@@ -58,9 +58,8 @@ $currentMonth = date('m');
   ", [$date_start, $date_end, $currentMonth, $currentMonth, $kary_id]);
   //dd($kary->t_jadwal_kerja->t_jadwal_kerja_det_hari->keyBy('day'));
   $jadwalHariList = $kary->t_jadwal_kerja->t_jadwal_kerja_det_hari->keyBy('day');
-  $cutiList = t_cuti::where('m_kary_id', $kary_id)
+   $cutiPeriode = t_cuti::where('m_kary_id', $kary_id)
     ->with('alasan')
-    ->where('status', 'APPROVED')
     ->where(function ($q) use ($date_start, $date_end) {
         // Cek dulu tipe kolom di runtime
         $columnType = \DB::getSchemaBuilder()->getColumnType('t_cuti', 'date_from');
@@ -76,8 +75,17 @@ $currentMonth = date('m');
             $q->whereDate('date_from', '<=', $date_end)
               ->whereDate('date_to', '>=', $date_start);
         }
-    })
-    ->get();
+     });
+   $cutiList = (clone $cutiPeriode)->where('status', 'APPROVED')->get();
+   $koreksiList = (clone $cutiPeriode)->koreksiPresensi()->orderByDesc('id')->get();
+   $catatanKoreksi = $koreksiList->isEmpty() ? collect() : DB::table('generate_approval_log')
+     ->where('trx_table', 't_cuti')
+     ->whereIn('trx_id', $koreksiList->pluck('id'))
+     ->where('action_type', 'APPROVED')
+     ->orderByDesc('id')
+     ->get(['trx_id', 'action_note'])
+     ->unique('trx_id')
+     ->pluck('action_note', 'trx_id');
 @endphp
 
 <span style="font-weight:bold; font-size: 7pt"> {{ @json_decode(@$data[0]->kary)->nik }} - {{ @json_decode(@$data[0]->kary)->nama_lengkap }}</span><br/>
@@ -128,6 +136,10 @@ $currentMonth = date('m');
         // Ambil jadwal
         $jadwal = $jadwalHariList[$dt->day_name_idn] ?? null;
         $absensi = json_decode($dt->absensi, true);
+        $koreksi = $koreksiList->first(function ($pengajuan) use ($tanggal) {
+            return $tanggal >= Carbon::parse($pengajuan->date_from)->toDateString()
+                && $tanggal <= Carbon::parse($pengajuan->date_to)->toDateString();
+        });
 
         // kalau cuti, langsung tandai dan lanjut ke iterasi berikutnya
         if ($isCuti) {
@@ -219,6 +231,20 @@ $currentMonth = date('m');
           </td>
            <td style="border:0.5px solid black; padding: 2px; font-size: 7pt; border-collapse: collapse; width: 10%; text-align: center;">
             {{$alasan_cuti}}
+             @if($koreksi)
+               <br>Pengajuan koreksi presensi {{ $koreksi->nomor }}
+               <br>{{ $koreksi->keterangan }}
+               @if($koreksi->status === 'APPROVED')
+                 <br>{{ $catatanKoreksi[$koreksi->id] ?? 'Disetujui' }}
+               @elseif($koreksi->status === 'IN APPROVAL')
+                 <br>Perlu verifikasi CCTV
+               @else
+                 <br>{{ $koreksi->status }}
+               @endif
+               @if($isCuti)
+                 <br>IN tercatat {{ $absensi['checkin_time'] ?? '-' }}, OUT tercatat {{ $absensi['checkout_time'] ?? '-' }}
+               @endif
+             @endif
           </td>
         </tr>
     @endforeach
