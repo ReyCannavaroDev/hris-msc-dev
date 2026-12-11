@@ -1290,7 +1290,7 @@ class presensi_absensi extends \App\Models\BasicModels\presensi_absensi
 
             foreach ($karyawanList as $kary) {
                 $data = DB::select("select * from employee_attendance_detail_range(?,?,?)", [$date_start, $date_end, $kary->id]);
-                $jadwalHariList = $kary->t_jadwal_kerja->t_jadwal_kerja_det_hari->keyBy('day');
+                $jadwalHariList = $kary->t_jadwal_kerja?->t_jadwal_kerja_det_hari?->keyBy('day') ?? collect();
                 $liburList = m_libur_nasional::whereBetween('tanggal', [$date_start, $date_end])->get();
 
                 $cutiList = t_cuti::where('m_kary_id', $kary->id)
@@ -1460,12 +1460,17 @@ class presensi_absensi extends \App\Models\BasicModels\presensi_absensi
                 if ($req->filled('m_dir_id')) $karyQuery->where('m_dir_id', $req->m_dir_id);
             }
 
+            if ($req->filled('is_active')) {
+                $isActive = filter_var($req->is_active, FILTER_VALIDATE_BOOLEAN);
+                $karyQuery->where('is_active', $isActive);
+            }
+
             $karyawanList = $karyQuery->get();
             $rows = [];
 
             foreach ($karyawanList as $kary) {
                 $data = DB::select("select * from employee_attendance_detail_range(?,?,?)", [$date_start, $date_end, $kary->id]);
-                $jadwalHariList = $kary->t_jadwal_kerja->t_jadwal_kerja_det_hari->keyBy('day');
+                $jadwalHariList = $kary->t_jadwal_kerja?->t_jadwal_kerja_det_hari?->keyBy('day') ?? collect();
 
                 // --- AMBIL DATA CUTI/IJIN DAN JADIKAN ARRAY TANGGAL ---
                 $cutiList = t_cuti::where('m_kary_id', $kary->id)
@@ -1860,7 +1865,7 @@ class presensi_absensi extends \App\Models\BasicModels\presensi_absensi
 
           foreach ($karyawanList as $kary) {
               $data = DB::select("select * from employee_attendance_detail_range(?,?,?)", [$date_start, $date_end, $kary->id]);
-              $jadwalHariList = $kary->t_jadwal_kerja->t_jadwal_kerja_det_hari->keyBy('day');
+              $jadwalHariList = $kary->t_jadwal_kerja?->t_jadwal_kerja_det_hari?->keyBy('day') ?? collect();
               
               // Ambil daftar tanggal cuti karyawan ini agar tidak perlu query berulang di dalam loop hari
               $listTanggalCuti = [];
