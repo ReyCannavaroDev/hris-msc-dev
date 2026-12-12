@@ -155,6 +155,9 @@ onBeforeMount(async () => {
         values.trx = resultJson?.data.trx
         values.datalog = resultJson?.data.approval_log
         initialValues = resultTrxJson.data
+        if (!initialValues.m_dir_id && resultJson?.data?.trx?.m_dir_id) {
+          initialValues.m_dir_id = resultJson.data.trx.m_dir_id
+        }
 
         console.log('bang',resultTrxJson)
 
@@ -184,6 +187,21 @@ onBeforeMount(async () => {
         console.log(resultJson?.data)
         console.log(isApproved.value)
       }
+      if (!initialValues.m_dir_id) {
+        initialValues.m_dir_id = initialValues['m_kary.m_dir_id'] ?? null
+      }
+      if (!initialValues.m_dir_id && initialValues.m_kary_id) {
+        const resKary = await fetch(`${store.server.url_backend}/operation/m_kary/${initialValues.m_kary_id}?simplest=true`, {
+          headers: {
+            'Content-Type': 'Application/json',
+            Authorization: `${store.user.token_type} ${store.user.token}`
+          },
+        })
+        if (resKary.ok) {
+          const karyJson = await resKary.json()
+          initialValues.m_dir_id = karyJson?.data?.m_dir_id ?? null
+        }
+      }
     } catch (err) {
       isBadForm.value = true
       swal.fire({
@@ -203,9 +221,26 @@ onBeforeMount(async () => {
   }
 })
 
-onMounted(() => {
-  if (!is_superadmin.value) {
+onMounted(async () => {
+  if (!is_superadmin.value && !isRead) {
     values.m_kary_id = store.user.data?.m_kary_id
+    values.m_dir_id = store.user.data?.m_dir_id ?? null
+    if (!values.m_dir_id && values.m_kary_id) {
+      try {
+        const resKary = await fetch(`${store.server.url_backend}/operation/m_kary/${values.m_kary_id}?simplest=true`, {
+          headers: {
+            'Content-Type': 'Application/json',
+            Authorization: `${store.user.token_type} ${store.user.token}`
+          },
+        })
+        if (resKary.ok) {
+          const karyJson = await resKary.json()
+          values.m_dir_id = karyJson?.data?.m_dir_id ?? null
+        }
+      } catch (e) {
+        console.error('Gagal mengambil unit karyawan:', e)
+      }
+    }
   }
 })
 

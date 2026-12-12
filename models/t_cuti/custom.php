@@ -379,7 +379,13 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
             }        
         }
         
+        $mDirId = $arrayData['m_dir_id'] ?? null;
+        if (empty($mDirId) && !empty($arrayData['m_kary_id'])) {
+            $mDirId = m_kary::where('id', $arrayData['m_kary_id'])->value('m_dir_id');
+        }
+
         $newArrayData = array_merge($arrayData, [
+            "m_dir_id" => $mDirId,
             "nomor" => $this->helper->generateNomor("KODE CUTI"),
             "interval" => $interval,
             "interval_min" => $interval_min
@@ -426,7 +432,12 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
         if ($isMobile && $data?->status === 'REVISED') {
             $status = 'IN APPROVAL';
         }
+        $mDirId = $arrayData['m_dir_id'] ?? $data?->m_dir_id;
+        if (empty($mDirId) && !empty($arrayData['m_kary_id'] ?? $data?->m_kary_id)) {
+            $mDirId = m_kary::where('id', $arrayData['m_kary_id'] ?? $data?->m_kary_id)->value('m_dir_id');
+        }
         $newArrayData  = array_merge( $arrayData,[
+            'm_dir_id' => $mDirId,
             'status' => @$status ?? @$arrayData['status'],
             "interval" =>@ $interval ?? @$arrayData['interval'],
             "interval_min" => @$interval_min ?? @$arrayData['interval_min'] 
@@ -627,6 +638,9 @@ class t_cuti extends \App\Models\BasicModels\t_cuti
         $id = $req->id ?? 66;
         $data = $this->helper->approvalDetail($id);
         if ($data->approval->trx_table === $this->getTable() && $data->trx) {
+            if (empty($data->trx->m_dir_id) && !empty($data->trx->m_kary_id)) {
+                $data->trx->m_dir_id = m_kary::where('id', $data->trx->m_kary_id)->value('m_dir_id');
+            }
             $jenis = $this->jenisPengajuanPresensi($data->trx->alasan_id);
             $data->cek_bukti_cctv = $jenis === 'koreksi';
             if ($jenis === 'terlambat' && $data->trx->date_from) {

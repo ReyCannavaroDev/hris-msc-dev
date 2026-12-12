@@ -71,6 +71,9 @@
                   values.total_bulan = dt.total_bulan
                   values.kary_nama = dt.nama_lengkap || ''
                   values.kary_nik = dt.nik || ''
+                  values.m_dir_id = dt['m_dir.id'] ?? dt.m_dir_id ?? null
+                } else {
+                  values.m_dir_id = null
                 }
               }" :api="{
                   url: `${store.server.url_backend}/operation/m_kary`,
@@ -147,11 +150,31 @@
               }
               }" :check="false" />
         </div>
-        <div>
-          <label class="col-span-12">Status<label class="text-red-500 space-x-0 pl-0"></label></label>
-          <FieldX :bind="{ readonly: true }" class="w-full !mt-0" :value="values.status"
-            :errorText="formErrors.status?'failed':''" @input="v=>values.status=v" :hints="formErrors.status"
-            :check="false" label="" placeholder="Tuliskan Status" />
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="font-semibold">Unit<label class="text-red-500 space-x-0 pl-0"></label></label>
+            <FieldSelect :bind="{ disabled: true, clearable:false }" class="w-full !mt-0"
+              :value="values.m_dir_id" @input="v=>values.m_dir_id=v" :errorText="formErrors.m_dir_id?'failed':''"
+              :hints="formErrors.m_dir_id" label="" placeholder="Unit" valueField="id" displayField="nama" :api="{
+                url: `${store.server.url_backend}/operation/m_dir`,
+                headers: {
+                  'Content-Type': 'Application/json',
+                  Authorization: `${store.user.token_type} ${store.user.token}`
+                },
+                params: {
+                  simplest: true,
+                  transform: false,
+                  join: false,
+                  paginate: 100
+                }
+              }" :check="false" />
+          </div>
+          <div>
+            <label class="col-span-12">Status<label class="text-red-500 space-x-0 pl-0"></label></label>
+            <FieldX :bind="{ readonly: true }" class="w-full !mt-0" :value="values.status"
+              :errorText="formErrors.status?'failed':''" @input="v=>values.status=v" :hints="formErrors.status"
+              :check="false" label="" placeholder="Tuliskan Status" />
+          </div>
         </div>
         <!-- <div>
           <label class="font-semibold">Tipe Cuti<span class="text-red-500 space-x-0 pl-0">*</span></label>
